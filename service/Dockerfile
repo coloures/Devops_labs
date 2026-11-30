@@ -1,0 +1,44 @@
+# Образ воркера лабораторной 4 с браузером (Playwright + Chromium).
+#
+# Нужен ТОЛЬКО для режима SCRAPER_MODE=playwright: нативный Python-рантайм
+# Render не умеет ставить системные зависимости Chromium, поэтому воркер
+# собирается из этого Dockerfile.
+#
+# Как включить — в render.yaml у сервиса scrape-worker заменить:
+#   runtime: python  ->  runtime: docker
+#   (удалить buildCommand/startCommand) и добавить:
+#   dockerContext: .
+#   dockerfilePath: ./service/Dockerfile
+#   envVars: ...  - key: SCRAPER_MODE   value: playwright
+#
+# Внимание: бесплатный инстанс Render — 512 MB RAM / 0.1 CPU. Chromium
+# поднимается медленно и может не влезть в память. Если задача падает по OOM —
+# вернитесь к SCRAPER_MODE=http (там браузер не нужен).
+
+# ---------- Стадия 1: зависимости приложения ----------
+FROM python:3.12-slim-bookworm AS deps
+WORKDIR /app
+RUN python -m venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
+COPY service/requirements.txt ./
+RUN pip install --no-cache-dir -r service/requirements.txt
+
+# ---------- Стадия 2: браузер ----------
+FROM python:3.12-slim-bookworm AS browser
+RUN pip install --no-cache-dir playwright \
+ && playwright install --with-deps chromium
+
+# ---------- Стадия 3: рантайм ----------
+FROM browser AS runtime
+COPY --from=deps /app/.venv /app/.venv
+ENV PATH="/app/.venv/bin:$PATH"
+WORKDIR /app
+COPY src/ ./src/
+COPY service/ ./service/
+
+# Режим браузера + флаги, уменьшающие потребление памяти на free-инстансе.
+ENV SCRAPER_MODE=playwright
+ENV PLAYWRIGHT_ARGS="--no-sandbox --disable-dev-shm-usage --disable-gpu --single-process --no-zygote"
+ENV PYTHONUNBUFFERED=1
+
+CMD ["sh", "-c", "uvicorn service.worker:app --host 0.0.0.0 --port ${PORT:-8080}"]

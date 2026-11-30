@@ -107,16 +107,70 @@ def scrape(url: str, mode: str | None = None) -> dict[str, Any]:
 
 
 def _scrape_http(url: str) -> dict[str, Any]:
+    """Забрать страницу по HTTP и, если она постраничная, обойти все страницы.
+
+    Многие сайты (например ``quotes.toscrape.com``) отдают по 10 записей на
+    страницу и прячут остальные за ссылкой «Next». Обычный GET видит только
+    первую страницу, поэтому здесь мы последовательно переходим по «Next» с
+    паузой (``PAGINATION_DELAY``), пока не соберём всё (не более ``MAX_PAGES``).
+    """
+    import time
+
     import httpx
+    from bs4 import BeautifulSoup
 
     timeout = float(os.environ.get("SCRAPER_TIMEOUT", "30"))
+    delay = float(os.environ.get("PAGINATION_DELAY", "1"))
+    max_pages = int(os.environ.get("MAX_PAGES", "10"))
     headers = {"User-Agent": DEFAULT_USER_AGENT}
+
     with httpx.Client(follow_redirects=True, timeout=timeout, headers=headers) as client:
         response = client.get(url)
         response.raise_for_status()
-    result = parse_html(response.text, str(response.url), response.status_code)
+
+        result = parse_html(response.text, str(response.url), response.status_code)
+
+        quotes = list(result.get("quotes", []))
+        base = str(response.url)
+        html = response.text
+        visited = {base}
+        pages = 1
+
+        while pages < max_pages:
+            next_href = _next_page_href(html)
+            if not next_href:
+                break
+            next_url = urljoin(base, next_href)
+            if next_url in visited:
+                break
+            time.sleep(delay)  # пауза между запросами страниц
+            page = client.get(next_url)
+            page.raise_for_status()
+            visited.add(next_url)
+            html = page.text
+            base = str(page.url)
+            quotes.extend(_extract_quotes(BeautifulSoup(html, "html.parser")))
+            pages += 1
+
+    if quotes:
+        result["quotes"] = quotes
+        result["quotes_count"] = len(quotes)
+        result["pages_scraped"] = pages
+
     result["engine"] = "http"
     return result
+
+
+def _next_page_href(html: str) -> str | None:
+    """Найти ссылку на следующую страницу (для постраничных сайтов)."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for selector in ("li.next a", "a.next", ".pager .next a", "a[rel=next]"):
+        link = soup.select_one(selector)
+        if link and link.get("href"):
+            return link["href"]
+    return None
 
 
 def _scrape_playwright(url: str) -> dict[str, Any]:

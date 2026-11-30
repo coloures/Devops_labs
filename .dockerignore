@@ -12,3 +12,7 @@ infra/
 deploy/
 .tools/
 .build-hash
+# Не нужно в образе воркера (контекст сборки = корень репо).
+frontend/
+.pytest_cache/
+.ruff_cache/

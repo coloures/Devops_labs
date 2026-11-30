@@ -53,3 +53,16 @@ def test_parse_html_without_quotes_has_no_quote_key():
 
     assert "quotes" not in result
     assert result["text_length"] > 0
+
+
+def test_next_page_href_finds_link():
+    from service.common.scraper import _next_page_href
+
+    assert _next_page_href('<li class="next"><a href="/page/2/">Next</a></li>') == "/page/2/"
+    assert _next_page_href('<a rel="next" href="/page/3/">далее</a>') == "/page/3/"
+
+
+def test_next_page_href_returns_none_without_link():
+    from service.common.scraper import _next_page_href
+
+    assert _next_page_href("<html><body>no pagination here</body></html>") is None
