@@ -1,0 +1,7 @@
+# Опционально: режим SCRAPER_MODE=playwright переиспользует src/scrape.py
+# (лабораторная 3) и поднимает Chromium. На бесплатном инстансе Render (512 MB)
+# не рекомендуется — используйте SCRAPER_MODE=http.
+#
+# Установка:  pip install -r service/requirements-playwright.txt
+#             playwright install --with-deps chromium
+playwright
