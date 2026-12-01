@@ -1,0 +1,6 @@
+# Скрапер воркера: Playwright + Chromium, переиспользует src/scrape.py (лаба 3).
+# Ставится в образ воркера (см. service/Dockerfile).
+#
+# Установка:  pip install -r service/requirements-playwright.txt
+#             playwright install --with-deps chromium
+playwright
