@@ -15,23 +15,21 @@
 # поднимается медленно и может не влезть в память. Если задача падает по OOM —
 # вернитесь к SCRAPER_MODE=http (там браузер не нужен).
 
-# ---------- Стадия 1: зависимости приложения ----------
+# ---------- Стадия 1: зависимости (venv + playwright) ----------
 FROM python:3.12-slim-bookworm AS deps
 WORKDIR /app
 RUN python -m venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
-COPY service/requirements.txt ./
-RUN pip install --no-cache-dir -r service/requirements.txt
+COPY service/requirements.txt ./requirements.txt
+COPY service/requirements-playwright.txt ./requirements-playwright.txt
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-playwright.txt
 
-# ---------- Стадия 2: браузер ----------
-FROM python:3.12-slim-bookworm AS browser
-RUN pip install --no-cache-dir playwright \
- && playwright install --with-deps chromium
-
-# ---------- Стадия 3: рантайм ----------
-FROM browser AS runtime
+# ---------- Стадия 2: рантайм (venv + Chromium + код) ----------
+FROM python:3.12-slim-bookworm AS runtime
 COPY --from=deps /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
+# Ставит Chromium и системные библиотеки (в сборке есть root).
+RUN playwright install --with-deps chromium
 WORKDIR /app
 COPY src/ ./src/
 COPY service/ ./service/
