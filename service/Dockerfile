@@ -28,8 +28,12 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-playwright.tx
 FROM python:3.12-slim-bookworm AS runtime
 COPY --from=deps /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
-# Ставит Chromium и системные библиотеки (в сборке есть root).
-RUN playwright install --with-deps chromium
+# libatomic1 нужен бинарнику node из комплекта playwright — без него
+# `playwright install` падает на slim-образе (exit 127).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && playwright install --with-deps chromium
 WORKDIR /app
 COPY src/ ./src/
 COPY service/ ./service/
