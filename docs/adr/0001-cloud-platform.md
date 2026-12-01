@@ -90,8 +90,8 @@ Supabase Postgres  ◄──────  Supabase Queues (pgmq)
 - Render: web спит через 15 минут без трафика (cold start ~1 минута); лимит
   **750 instance-hours/мес**; бесплатный Postgres на Render живёт 30 дней —
   поэтому БД берём в Supabase, а не в Render.
-- Render free: 512 MB RAM / 0.1 CPU — тяжёлому Chromium тесно, поэтому по
-  умолчанию `SCRAPER_MODE=http` (httpx + BeautifulSoup), а `playwright` — опция.
+- Render free: 512 MB RAM / 0.1 CPU — Chromium тяжёлый: скрапер запускается в
+  Docker-образе воркера, поэтому при нехватке памяти задача может упасть (OOM).
 - Supabase free: проект **засыпает после 7 дней неактивности** (нужен ручной
   unpause из дашборда); есть лимиты на размер БД и число запросов.
 - GitHub Pages: только статика, лимит на размер артефакта и трафик.

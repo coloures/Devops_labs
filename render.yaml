@@ -5,8 +5,8 @@
 # Важно: на free-тарифе background worker недоступен, поэтому воркер — это
 # второй web service с эндпоинтом POST /tick (API будит его по событию).
 #
-# API — нативный Python (лёгкий). Воркер — Docker (в образе Chromium, чтобы
-# работал SCRAPER_MODE=playwright; см. service/Dockerfile).
+# API — нативный Python (лёгкий). Воркер — Docker (в образе Chromium для
+# скрапера; см. service/Dockerfile).
 
 services:
   - type: web
@@ -25,8 +25,6 @@ services:
         sync: false # Supabase connection string (pooler), вводится вручную
       - key: QUEUE_NAME
         value: scrape_jobs
-      - key: SCRAPER_MODE
-        value: http
       - key: WORKER_URL
         sync: false # https://scrape-worker.onrender.com
       - key: FRONTEND_ORIGINS
@@ -34,7 +32,7 @@ services:
       - key: POKE_TIMEOUT
         value: "120"
 
-  # Воркер собирается из Dockerfile (в образе Chromium для SCRAPER_MODE=playwright).
+  # Воркер собирается из Dockerfile (в образе Chromium для скрапера).
   # Нативный Python-рантайм не умеет ставить системные зависимости браузера.
   - type: web
     name: scrape-worker
@@ -50,8 +48,6 @@ services:
         sync: false
       - key: QUEUE_NAME
         value: scrape_jobs
-      - key: SCRAPER_MODE
-        value: playwright
       - key: MAX_ATTEMPTS
         value: "3"
       # Браузер медленный — даём запас на обработку одного задания.

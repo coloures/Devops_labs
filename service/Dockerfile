@@ -1,19 +1,16 @@
 # Образ воркера лабораторной 4 с браузером (Playwright + Chromium).
 #
-# Нужен ТОЛЬКО для режима SCRAPER_MODE=playwright: нативный Python-рантайм
-# Render не умеет ставить системные зависимости Chromium, поэтому воркер
-# собирается из этого Dockerfile.
+# Воркер собирается из этого Dockerfile, потому что нативный Python-рантайм
+# Render не умеет ставить системные зависимости Chromium. Скрапер всегда
+# работает через Playwright (переиспользует src/scrape.py из лабы 3).
 #
-# Как включить — в render.yaml у сервиса scrape-worker заменить:
-#   runtime: python  ->  runtime: docker
-#   (удалить buildCommand/startCommand) и добавить:
+# Подключение — в render.yaml у сервиса scrape-worker:
+#   runtime: docker
 #   dockerContext: .
 #   dockerfilePath: ./service/Dockerfile
-#   envVars: ...  - key: SCRAPER_MODE   value: playwright
 #
 # Внимание: бесплатный инстанс Render — 512 MB RAM / 0.1 CPU. Chromium
-# поднимается медленно и может не влезть в память. Если задача падает по OOM —
-# вернитесь к SCRAPER_MODE=http (там браузер не нужен).
+# поднимается медленно и может не влезть в память (тогда задача падает по OOM).
 
 # ---------- Стадия 1: зависимости (venv + playwright) ----------
 FROM python:3.12-slim-bookworm AS deps
@@ -40,8 +37,7 @@ WORKDIR /app
 COPY src/ ./src/
 COPY service/ ./service/
 
-# Режим браузера + флаги, уменьшающие потребление памяти на free-инстансе.
-ENV SCRAPER_MODE=playwright
+# Флаги Chromium, уменьшающие потребление памяти на free-инстансе.
 ENV PLAYWRIGHT_ARGS="--no-sandbox --disable-dev-shm-usage --disable-gpu --single-process --no-zygote"
 ENV PYTHONUNBUFFERED=1
 

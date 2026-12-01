@@ -51,11 +51,6 @@ class Settings:
         # Сколько сообщений воркер разгребает за один вызов /tick.
         self.tick_batch = int(os.environ.get("TICK_BATCH", "5"))
 
-        # --- скрапер ---
-        # ``http`` (по умолчанию, для слабого бесплатного инстанса) или ``playwright``.
-        self.scraper_mode = os.environ.get("SCRAPER_MODE", "http").lower()
-        self.scraper_timeout = float(os.environ.get("SCRAPER_TIMEOUT", "30"))
-
         # --- API ---
         # По какому адресу API «будит» воркер после постановки задачи.
         self.worker_url = os.environ.get("WORKER_URL", "").rstrip("/")

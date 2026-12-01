@@ -3,7 +3,6 @@
 fastapi
 uvicorn[standard]
 httpx
-beautifulsoup4
 psycopg[binary]
 psycopg-pool
 python-dotenv

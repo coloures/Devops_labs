@@ -32,12 +32,11 @@ FRONTEND_PORT ?= 5173
 API_URL           ?= http://localhost:$(API_PORT)
 WORKER_URL        ?= http://localhost:$(WORKER_PORT)
 FRONTEND_ORIGINS  ?= http://localhost:$(FRONTEND_PORT),http://127.0.0.1:$(FRONTEND_PORT)
-SCRAPER_MODE      ?= http
 SMOKE_URL         ?= https://quotes.toscrape.com/
 SMOKE_TIMEOUT     ?= 600
 
 # Для локального запуска API должен знать, куда «будить» воркер, а CORS — кого пускать.
-export WORKER_URL FRONTEND_ORIGINS SCRAPER_MODE
+export WORKER_URL FRONTEND_ORIGINS
 
 .PHONY: help check-tools install frontend-install dev dev-api dev-worker dev-frontend \
         migrate lint lint-python lint-frontend test test-python test-frontend build \
