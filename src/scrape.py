@@ -10,10 +10,19 @@ OUT_DIR = os.environ.get("OUT_DIR", os.path.join(os.path.dirname(__file__), ".."
 OUT_FILE = os.path.join(OUT_DIR, "result.json")
 
 
+def _launch_args() -> list[str]:
+    """Доп. флаги Chromium из ``PLAYWRIGHT_ARGS`` (по умолчанию — без флагов).
+
+    В облаке (Render free) нужны хотя бы ``--no-sandbox --single-process``,
+    иначе Chromium не влезает в память бесплатного инстанса.
+    """
+    return [arg for arg in os.environ.get("PLAYWRIGHT_ARGS", "").split() if arg]
+
+
 def scrape_quotes(url: str = URL) -> list[dict]:
     """Open the page in Chromium, scroll to the end and return all quotes."""
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = p.chromium.launch(args=_launch_args())
         page = browser.new_page()
         page.goto(url, wait_until="domcontentloaded")
         page.wait_for_selector(".quote")

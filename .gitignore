@@ -4,6 +4,13 @@ __pycache__/
 .venv/
 *.pyc
 
+# Лабораторная 4: локальные секреты и артефакты frontend/backend.
+.env
+.env.local
+frontend/dist/
+.pytest_cache/
+.ruff_cache/
+
 # Артефакты лабораторной 3: ключи, inventory, логи, установленные коллекции.
 .lab/
 infra/ansible/inventories/lab/

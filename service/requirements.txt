@@ -1,0 +1,8 @@
+# Зависимости API и воркера (лабораторная 4).
+# Ставятся на Render из buildCommand: pip install -r service/requirements.txt
+fastapi
+uvicorn[standard]
+httpx
+psycopg[binary]
+psycopg-pool
+python-dotenv

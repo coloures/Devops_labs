@@ -1,0 +1,58 @@
+# Render Blueprint (лабораторная 4): два бесплатных web service — API и воркер.
+# Подключите репозиторий в Render Dashboard -> Blueprints; секреты (sync: false)
+# Render спросит при создании. Значения по умолчанию см. в .env.example.
+#
+# Важно: на free-тарифе background worker недоступен, поэтому воркер — это
+# второй web service с эндпоинтом POST /tick (API будит его по событию).
+#
+# API — нативный Python (лёгкий). Воркер — Docker (в образе Chromium для
+# скрапера; см. service/Dockerfile).
+
+services:
+  - type: web
+    name: scrape-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: feat/cloud-async-service
+    buildCommand: pip install -r service/requirements.txt
+    startCommand: uvicorn service.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DATABASE_URL
+        sync: false # Supabase connection string (pooler), вводится вручную
+      - key: QUEUE_NAME
+        value: scrape_jobs
+      - key: WORKER_URL
+        sync: false # https://scrape-worker.onrender.com
+      - key: FRONTEND_ORIGINS
+        sync: false # https://<user>.github.io
+      - key: POKE_TIMEOUT
+        value: "120"
+
+  # Воркер собирается из Dockerfile (в образе Chromium для скрапера).
+  # Нативный Python-рантайм не умеет ставить системные зависимости браузера.
+  - type: web
+    name: scrape-worker
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: feat/cloud-async-service
+    dockerContext: .
+    dockerfilePath: ./service/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: QUEUE_NAME
+        value: scrape_jobs
+      - key: MAX_ATTEMPTS
+        value: "3"
+      # Браузер медленный — даём запас на обработку одного задания.
+      - key: VISIBILITY_TIMEOUT
+        value: "180"
+      # По одному заданию за раз (экономия памяти на free-инстансе 512 MB).
+      - key: TICK_BATCH
+        value: "1"
