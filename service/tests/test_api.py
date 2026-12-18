@@ -39,12 +39,14 @@ class FakeDB:
 class FakeQueue:
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.traces: list[dict] = []
 
     def ensure_queue(self) -> None:
         pass
 
-    def enqueue(self, payload: dict):
+    def enqueue(self, payload: dict, trace: dict | None = None):
         self.sent.append(payload)
+        self.traces.append(trace or {})
         return len(self.sent)
 
 

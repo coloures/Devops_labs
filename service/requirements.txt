@@ -6,3 +6,7 @@ httpx
 psycopg[binary]
 psycopg-pool
 python-dotenv
+# Лабораторная 5: Sentry-совместимый SDK для GlitchTip.
+# Держим линию 2.x: там классический API (start_transaction/start_span/
+# continue_trace), совместимость с которым проверена на GlitchTip.
+sentry-sdk[fastapi]>=2.19,<3

@@ -24,15 +24,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+import sentry_sdk
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
 
-from service.common import db, queue
+from service.common import db, queue, sentry
 from service.common.config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("service.api")
+
+# Лабораторная 5: события и трейсы компонента api уходят в GlitchTip.
+sentry.init_sentry("api")
 
 
 @asynccontextmanager
@@ -53,7 +57,9 @@ app.add_middleware(
     allow_origins=settings.frontend_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    # sentry-trace/baggage передаёт браузерный SDK frontend'а, чтобы трейс
+    # задачи склеился в одну цепочку frontend → api → worker.
+    allow_headers=["Content-Type", "sentry-trace", "baggage"],
 )
 
 
@@ -123,8 +129,14 @@ def health() -> dict[str, str]:
 @app.post("/jobs", status_code=202)
 def create_job(payload: JobRequest, background: BackgroundTasks) -> dict[str, str]:
     job_id = str(uuid.uuid4())
-    db.create_job(job_id, payload.url)
-    queue.enqueue({"job_id": job_id, "url": payload.url})
+    sentry.set_job_tags(job_id, status="queued", operation="api.create_job")
+    with sentry_sdk.start_span(op="api", name="api.create_job") as span:
+        span.set_tag("job_id", job_id)
+        db.create_job(job_id, payload.url)
+        with sentry_sdk.start_span(op="queue", name="queue.publish") as publish:
+            publish.set_tag("job_id", job_id)
+            # Контекст трассировки едет внутри сообщения — worker его продолжит.
+            queue.enqueue({"job_id": job_id, "url": payload.url}, sentry.trace_headers())
     background.add_task(_poke_worker)
     log.info("job %s queued for %s", job_id, payload.url)
     return {"job_id": job_id, "status": "queued", "url": payload.url}
@@ -132,9 +144,13 @@ def create_job(payload: JobRequest, background: BackgroundTasks) -> dict[str, st
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id: str, background: BackgroundTasks) -> dict[str, Any]:
+    sentry.set_job_tags(job_id, operation="api.get_job")
     job = db.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
+    # Статус задачи — в тегах каждого события/трейса, чтобы в GlitchTip было
+    # видно не только job_id, но и на каком этапе задача находилась.
+    sentry.set_job_tags(job_id, status=str(job["status"]), operation="api.get_job")
     # Ленивая побудка: пока фронтенд опрашивает, не даём задаче застрять в очереди.
     if job["status"] in ("queued", "running") and _is_stale(job):
         background.add_task(_poke_worker)
@@ -143,12 +159,29 @@ def get_job(job_id: str, background: BackgroundTasks) -> dict[str, Any]:
 
 @app.get("/jobs/{job_id}/result")
 def get_result(job_id: str) -> dict[str, Any]:
+    sentry.set_job_tags(job_id, operation="api.get_result")
     job = db.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="job not found")
+    sentry.set_job_tags(job_id, status=str(job["status"]), operation="api.get_result")
     if job["status"] == "done":
         return {"job_id": job_id, "status": "done", "result": job["result"]}
     raise HTTPException(
         status_code=409,
         detail={"status": job["status"], "error": job.get("error")},
     )
+
+
+@app.get("/debug/boom")
+def debug_boom(job_id: str | None = None) -> dict[str, str]:
+    """Учебная ошибка backend со stack trace (лабораторная 5).
+
+    Включается только при ``ENABLE_DEBUG_ENDPOINTS=true``. Нужна, чтобы в
+    GlitchTip появилась backend-ошибка с полным стеком и тегом компонента api.
+    ``?job_id=<uuid>`` привязывает событие к конкретной задаче.
+    """
+    if not settings.enable_debug_endpoints:
+        raise HTTPException(status_code=404, detail="not found")
+    if job_id:
+        sentry.set_job_tags(job_id, status="failed", operation="api.debug_boom")
+    raise RuntimeError("Учебная ошибка API: /debug/boom (лабораторная 5)")
