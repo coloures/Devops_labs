@@ -1,7 +1,11 @@
-# Единственная точка входа лабораторной 4 (облачный асинхронный сервис).
+# Единственная точка входа лабораторной 5 (наблюдаемость) и лабораторной 4
+# (облачный асинхронный сервис — цели deploy-cloud/backend/frontend).
 #
-# Запускать в POSIX-окружении: WSL2 / Linux / macOS (GNU make + sh + npm).
-# Код лабораторных 1-3 остаётся в репозитории, но цели make — под lab4.
+# Запускать в POSIX-окружении: WSL2 / Linux / macOS (GNU make + sh + npm + docker).
+# Код лабораторных 1-3 остаётся в репозитории.
+#
+# Локальный стек лабораторной 5: БД и очередь — облачные (Supabase), всё
+# остальное (api, worker, frontend, GlitchTip, Mailpit) поднимается в Docker.
 #
 # Секреты Make не читает из .env сам (там могут быть «спецсимволы»). Перед
 # командами, которым нужны креды, экспортируйте переменные:
@@ -26,36 +30,72 @@ FE_STAMP     := frontend/node_modules/.installed
 # ---------- Порты для make dev ----------
 API_PORT      ?= 8000
 WORKER_PORT   ?= 8100
-FRONTEND_PORT ?= 5173
+FRONTEND_PORT ?= 4173
 
 # ---------- Значения по умолчанию (переопределяются аргументами/окружением) ----------
 API_URL           ?= http://localhost:$(API_PORT)
 WORKER_URL        ?= http://localhost:$(WORKER_PORT)
 FRONTEND_ORIGINS  ?= http://localhost:$(FRONTEND_PORT),http://127.0.0.1:$(FRONTEND_PORT)
-SMOKE_URL         ?= https://quotes.toscrape.com/
+SMOKE_URL         ?= https://quotes.toscrape.com/scroll
 SMOKE_TIMEOUT     ?= 600
+
+# release для GlitchTip: commit SHA текущего checkout (в контейнерах .git нет,
+# поэтому передаём значение снаружи, в SENTRY_RELEASE и VITE_SENTRY_RELEASE).
+RELEASE           ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo local)
 
 # Для локального запуска API должен знать, куда «будить» воркер, а CORS — кого пускать.
 export WORKER_URL FRONTEND_ORIGINS
 
+# ---------- Наблюдаемость (лабораторная 5) ----------
+# Локальный стек: self-hosted GlitchTip + Mailpit (deploy/observability) и само
+# приложение — api, worker, frontend (deploy/app). Облачной остаётся только БД с
+# очередью (Supabase). Секреты — в .env и deploy/observability/.env.observability.
+OBS_DIR        := deploy/observability
+OBS_ENV        := $(OBS_DIR)/.env.observability
+OBS_COMPOSE    := docker compose --env-file $(OBS_ENV) -f $(OBS_DIR)/compose.yaml
+
+# Стек приложения. --env-file подставляется только если .env существует.
+APP_COMPOSE    := docker compose $(if $(wildcard .env),--env-file .env,) -f deploy/app/compose.yaml
+
+# Куда ходить за наблюдаемостью.
+GLITCHTIP_URL  ?= http://localhost:8080
+MAILPIT_URL    ?= http://localhost:8025
+
 .PHONY: help check-tools install frontend-install dev dev-api dev-worker dev-frontend \
         migrate lint lint-python lint-frontend test test-python test-frontend build \
-        deploy deploy-backend deploy-frontend smoke logs clean ci
+        deploy deploy-cloud deploy-backend deploy-frontend app-down app-logs smoke logs clean ci \
+        observability-up observability-down observability-status observability-init \
+        incident recover verify-recovery incident-scraper
 
 help:
-	@echo "Лабораторная 4: облачный асинхронный сервис скрапинга"
+	@echo "Лабораторная 5: наблюдаемость (локальный стек) + лабораторная 4 (облако)"
 	@echo ""
 	@echo "  make install     поставить зависимости backend (venv) и frontend (npm)"
-	@echo "  make dev         поднять API, воркер и frontend локально"
+	@echo "  make dev         поднять API, воркер и frontend локально (без docker)"
 	@echo "  make migrate     применить схему и создать очередь pgmq в Supabase"
 	@echo "  make lint        статическая проверка (ruff + tsc)"
 	@echo "  make test        тесты (pytest + vitest)"
 	@echo "  make build       собрать frontend в frontend/dist"
-	@echo "  make deploy      backend (Render hooks) + frontend (GitHub Pages)"
 	@echo "  make smoke       сквозная проверка сервиса (API_URL=$(API_URL))"
-	@echo "  make logs        логи сервиса из Render API"
 	@echo "  make clean       удалить venv, node_modules, dist и кэши"
 	@echo "  make ci          install + lint + test"
+	@echo ""
+	@echo "Наблюдаемость (лабораторная 5):"
+	@echo "  make observability-up      GlitchTip + Mailpit (и автопровижининг DSN/мониторов)"
+	@echo "  make observability-init    только создать проект/DSN/мониторы/алерт"
+	@echo "  make observability-down    погасить стек (данные в volume сохраняются)"
+	@echo "  make observability-status  состояние стека и проверка приёма событий"
+	@echo "  make deploy                собрать и поднять api + worker + frontend"
+	@echo "  make app-down              погасить стек приложения"
+	@echo "  make app-logs              последние логи api/worker/frontend"
+	@echo "  make incident              инцидент: остановить worker, задача ждёт в очереди"
+	@echo "  make incident-scraper      ошибка скрапера: задача уходит в failed"
+	@echo "  make recover               вернуть worker и разгрести очередь"
+	@echo "  make verify-recovery       доказать: обработано один раз, результат доступен"
+	@echo ""
+	@echo "Облако (лабораторная 4):"
+	@echo "  make deploy-cloud    backend (Render hooks) + frontend (GitHub Pages)"
+	@echo "  make logs            логи сервиса из Render API"
 	@echo ""
 	@echo "  переменные: API_PORT=$(API_PORT) WORKER_PORT=$(WORKER_PORT) API_URL=$(API_URL)"
 
@@ -124,7 +164,39 @@ build: frontend-install
 	cd frontend && npm run build
 
 # ---------- Деплой ----------
-deploy: deploy-backend deploy-frontend
+# Лабораторная 5: приложение (api + worker + frontend) поднимается локально.
+deploy: frontend-install
+	@test -f .env || { \
+		echo "Ошибка: нет .env. Скопируйте .env.example и укажите DATABASE_URL (Supabase)."; \
+		exit 1; \
+	}
+	@test -f frontend/.env.local || { \
+		echo "Ошибка: нет frontend/.env.local. Выполните make observability-up"; \
+		echo "(он создаст DSN) или скопируйте frontend/.env.example и заполните"; \
+		echo "(VITE_API_BASE=http://localhost:$(API_PORT), VITE_SENTRY_DSN)."; \
+		exit 1; \
+	}
+	@grep -q '^SENTRY_DSN=.' .env 2>/dev/null || \
+		echo "[!] SENTRY_DSN пуст: события api/worker не уйдут в GlitchTip (make observability-up)"
+	@echo "-> build frontend (release $(RELEASE))"
+	@$(VENV_PY) scripts/observability.py set-release --release "$(RELEASE)"
+	cd frontend && VITE_BASE=/ npm run build
+	@echo "-> поднимаю api, worker и frontend (docker compose, release $(RELEASE))"
+	SENTRY_RELEASE="$(RELEASE)" $(APP_COMPOSE) up -d --build
+	@echo "api:      http://localhost:$(API_PORT)/health"
+	@echo "worker:   http://localhost:$(WORKER_PORT)/health"
+	@echo "frontend: http://localhost:$(FRONTEND_PORT)"
+	@echo "release:  $(RELEASE)  (искать в GlitchTip → Releases)"
+
+app-down:
+	@$(APP_COMPOSE) down
+	@echo "стек приложения остановлен"
+
+app-logs:
+	$(APP_COMPOSE) logs --tail=200 api worker frontend
+
+# Облачный деплой лабораторной 4 (Render + GitHub Pages) — оставлен без изменений.
+deploy-cloud: deploy-backend deploy-frontend
 
 deploy-backend:
 	@test -n "$(RENDER_API_DEPLOY_HOOK)" || { echo "Ошибка: задайте RENDER_API_DEPLOY_HOOK (см. .env.example)"; exit 1; }
@@ -154,9 +226,39 @@ logs:
 		echo "Либо откройте Dashboard -> сервис -> Logs."; \
 	fi
 
+# ---------- Наблюдаемость (лабораторная 5) ----------
+observability-up:
+	@sh scripts/observability_up.sh
+
+# Повторный провижининг без перезапуска стека (идемпотентно).
+observability-init:
+	@$(VENV_PY) scripts/observability.py provision --glitchtip-url "$(GLITCHTIP_URL)"
+
+observability-down:
+	@$(OBS_COMPOSE) down
+	@echo "GlitchTip остановлен. Данные остались в volume glitchtip-pg — события не потеряны."
+
+observability-status:
+	@$(VENV_PY) scripts/observability.py status --glitchtip-url "$(GLITCHTIP_URL)" \
+		--mailpit-url "$(MAILPIT_URL)"
+
+# Учебный инцидент: worker останавливается, задача обязана дождаться его в очереди.
+incident:
+	@$(VENV_PY) scripts/observability.py incident --mailpit-url "$(MAILPIT_URL)"
+
+# Ошибка скрапера: задача должна упасть в failed, а событие — попасть в GlitchTip.
+incident-scraper:
+	@$(VENV_PY) scripts/observability.py incident-scraper --api-url "$(API_URL)"
+
+recover:
+	@$(VENV_PY) scripts/observability.py recover
+
+verify-recovery:
+	@$(VENV_PY) scripts/observability.py verify-recovery --api-url "$(API_URL)"
+
 # ---------- Очистка ----------
 clean:
-	rm -rf $(VENV) frontend/node_modules frontend/dist .pytest_cache .ruff_cache
+	rm -rf $(VENV) frontend/node_modules frontend/dist .pytest_cache .ruff_cache .observability
 	-find . -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null
 	@echo "очищено"
 

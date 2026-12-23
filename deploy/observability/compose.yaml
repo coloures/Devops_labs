@@ -1,0 +1,135 @@
+name: lab5-observability
+
+# ============================================================================
+# Лабораторная 5: наблюдаемость. Локальный self-hosted GlitchTip + Mailpit
+# (SMTP-приёмник, чтобы алерт на защите реально доставлялся).
+#
+# Всё приложение тоже локально (deploy/app/compose.yaml), поэтому туннель не
+# нужен: контейнеры api/worker ходят в GlitchTip через host.docker.internal, а
+# браузер — через localhost. Облачной остаётся только БД с очередью (Supabase).
+#
+#   make observability-up    поднять стек (см. scripts/observability_up.sh)
+#   make observability-down  погасить стек (данные в volume сохраняются)
+#
+# GlitchTip 7.x запускается ОДНИМ процессом (granian ASGI + очередь задач +
+# планировщик), поэтому отдельного celery-воркера больше нет: сервис
+# `glitchtip` — это одновременно web и consumer очереди задач.
+#
+# Все секреты и DSN передаются переменными окружения из .env.observability
+# (в git не попадает). Пример — deploy/observability/.env.example.
+# ============================================================================
+
+x-glitchtip-env: &glitchtip-env
+  SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?задайте GLITCHTIP_SECRET_KEY (см. .env.example)}
+  DATABASE_URL: postgres://glitchtip:${GLITCHTIP_DB_PASSWORD:?задайте GLITCHTIP_DB_PASSWORD}@glitchtip-postgres:5432/glitchtip
+  VALKEY_URL: redis://glitchtip-valkey:6379
+  GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-http://localhost:8080}
+  PORT: "8000"
+  DEBUG: "false"
+  ALLOWED_HOSTS: "*"
+  ENABLE_OPENAPI: "true"
+  ENABLE_ORGANIZATION_CREATION: "true"
+  # Uptime-мониторы в локальном стенде проверяют api по host.docker.internal,
+  # то есть по приватному адресу Docker-хоста. Без этого флага GlitchTip
+  # отклоняет такие URL как SSRF (по умолчанию private IP запрещены).
+  GLITCHTIP_ENABLE_UPTIME: "true"
+  GLITCHTIP_UPTIME_ALLOW_PRIVATE_IPS: "true"
+  # Почта для алертов. EMAIL_URL — документированный способ; явные SMTP-настройки
+  # и EMAIL_ENABLED страхуют, что уведомления действительно уходят в Mailpit.
+  EMAIL_URL: smtp://mailpit:1025/
+  EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+  EMAIL_HOST: mailpit
+  EMAIL_PORT: "1025"
+  EMAIL_ENABLED: "true"
+  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-glitchtip@lab5.local}
+  LOG_LEVEL: INFO
+
+services:
+  glitchtip-postgres:
+    image: postgres:18
+    container_name: lab5-glitchtip-postgres
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?задайте GLITCHTIP_DB_PASSWORD}
+      POSTGRES_DB: glitchtip
+    volumes:
+      # Постоянный volume: события GlitchTip переживают перезапуск стека.
+      # У postgres:18 PGDATA = /var/lib/postgresql/18/docker, поэтому монтируем
+      # родительский каталог (см. release notes образа postgres:18). Монтирование
+      # старого /var/lib/postgresql/data на 18-м образе данные НЕ сохраняет.
+      - glitchtip-pg:/var/lib/postgresql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glitchtip -d glitchtip"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  glitchtip-valkey:
+    image: valkey/valkey:9
+    container_name: lab5-glitchtip-valkey
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes:
+      - glitchtip-valkey:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Основной сервис GlitchTip: web + обработчик задач (единый процесс).
+  glitchtip:
+    image: glitchtip/glitchtip:7
+    container_name: lab5-glitchtip
+    depends_on:
+      glitchtip-postgres:
+        condition: service_healthy
+      glitchtip-valkey:
+        condition: service_healthy
+    environment: *glitchtip-env
+    volumes:
+      # Загрузки/исходники (scope maps) — тоже постоянные.
+      - glitchtip-uploads:/code/uploads
+    ports:
+      # Наружу на localhost публикуем только web-порт: событий из браузера
+      # (frontend DSN) и запросов локального worker'а этого достаточно.
+      - "${GLITCHTIP_HTTP_PORT:-8080}:8000"
+    extra_hosts:
+      # Нужно на Linux, чтобы uptime-монитор мог достучаться до api на хосте
+      # по http://host.docker.internal:8000/health. На Docker Desktop уже есть.
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      # Проверяем готовность порта: без HTTP-семантики и доп. утилит.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 5).close()"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  # SMTP-приёмник: письма об алертах видно в UI на http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: lab5-mailpit
+    environment:
+      # Принимаем SMTP без TLS/авторизации — стенд локальный.
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    volumes:
+      - mailpit-data:/data
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_HTTP_PORT:-8025}:8025"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  glitchtip-pg:
+  glitchtip-valkey:
+  glitchtip-uploads:
+  mailpit-data:

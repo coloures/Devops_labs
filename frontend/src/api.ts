@@ -1,6 +1,18 @@
 import type { JobResultResponse, JobStatusResponse } from "./types";
 
-export const API_BASE = (import.meta.env.VITE_API_BASE ?? "http://localhost:8000").replace(/\/$/, "");
+const EXPLICIT_API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
+
+// Лабораторная 5 запускает весь стек локально, но тот же фронтенд исторически
+// публиковался на GitHub Pages и ходил в облачный API. Если страница открыта на
+// localhost, всегда используем локальный api — иначе подхватился бы облачный
+// URL из старого .env.local. На GitHub Pages поведение прежнее: VITE_API_BASE.
+const IS_LOCAL_PAGE =
+  typeof window !== "undefined" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+
+export const API_BASE = (
+  IS_LOCAL_PAGE ? "http://localhost:8000" : EXPLICIT_API_BASE || "http://localhost:8000"
+).replace(/\/$/, "");
 
 /** Ошибка с HTTP-статусом и «человеческим» сообщением (в т.ч. из FastAPI detail). */
 export class ApiError extends Error {
@@ -45,6 +57,8 @@ function extractMessage(detail: unknown, status: number): string {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
+    // trace-заголовки (sentry-trace/baggage) добавляет сам SDK:
+    // см. tracePropagationTargets в src/sentry.ts.
     response = await fetch(`${API_BASE}${path}`, {
       headers: { "Content-Type": "application/json" },
       ...init,

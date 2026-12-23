@@ -39,7 +39,7 @@ function onSubmit(event: Event) {
         class="form__input"
         type="text"
         inputmode="url"
-        placeholder="https://quotes.toscrape.com/"
+        placeholder="https://quotes.toscrape.com/scroll"
         :value="modelValue"
         autocomplete="off"
         spellcheck="false"

@@ -6,13 +6,14 @@ import JobForm from "./components/JobForm.vue";
 import ResultView from "./components/ResultView.vue";
 import StatusBadge from "./components/StatusBadge.vue";
 import { pollJob } from "./poll";
+import { captureError, captureJobTrace, resetJobTrace, setJobId, setJobStatus, withJobTraceSpan, withSpan } from "./sentry";
 import type { JobStatus, ScrapeResult } from "./types";
 
 type Phase = "idle" | "submitting" | "polling" | "done" | "failed" | "error";
 
 const POLL_INTERVAL = Number(import.meta.env.VITE_POLL_INTERVAL_MS ?? 3000);
 const POLL_TIMEOUT = Number(import.meta.env.VITE_POLL_TIMEOUT_MS ?? 600_000);
-const DEFAULT_URL = "https://quotes.toscrape.com/";
+const DEFAULT_URL = "https://quotes.toscrape.com/scroll";
 
 const url = ref(DEFAULT_URL);
 const phase = ref<Phase>("idle");
@@ -39,38 +40,60 @@ async function run(targetUrl: string) {
   attempts.value = null;
   result.value = null;
   error.value = null;
+  resetJobTrace();
 
   try {
-    const created = await createJob(targetUrl);
+    // Лабораторная 5: собственные спаны на отправку задачи и ожидание результата.
+    // captureJobTrace() снимает sentry-trace/baggage с активного span'а, пока он
+    // ещё открыт, — этот контекст продолжит ui.poll_result в том же trace.
+    const created = await withSpan("ui.submit_job", "ui", async () => {
+      const response = await createJob(targetUrl);
+      // Теги ставим до окончания span'а: иначе транзакция ui.submit_job уйдёт
+      // без job_id (сервер выдаёт его только в ответе).
+      setJobId(response.job_id);
+      setJobStatus("queued");
+      captureJobTrace();
+      return response;
+    });
     jobId.value = created.job_id;
+    setJobId(created.job_id);
     status.value = "queued";
+    setJobStatus("queued");
     phase.value = "polling";
 
-    const finalStatus = await pollJob(created.job_id, {
-      intervalMs: POLL_INTERVAL,
-      timeoutMs: POLL_TIMEOUT,
-      signal,
-      onUpdate: (update) => {
-        status.value = update.status;
-        attempts.value = update.attempts ?? null;
-      },
-    });
+    const finalStatus = await withJobTraceSpan("ui.poll_result", "ui", () =>
+      pollJob(created.job_id, {
+        intervalMs: POLL_INTERVAL,
+        timeoutMs: POLL_TIMEOUT,
+        signal,
+        onUpdate: (update) => {
+          status.value = update.status;
+          attempts.value = update.attempts ?? null;
+          setJobStatus(update.status);
+        },
+      }),
+    );
 
     if (finalStatus.status === "failed") {
       error.value = finalStatus.error ?? "Скрапер завершился с ошибкой";
+      setJobStatus("failed");
       phase.value = "failed";
       return;
     }
 
     const completed = await getResult(created.job_id, signal);
     result.value = completed.result;
+    setJobStatus("done");
     phase.value = "done";
   } catch (err) {
     if (signal.aborted) {
       return;
     }
+    // Необработанная ошибка frontend уходит в GlitchTip с job_id и компонентом.
+    captureError(err);
     error.value = err instanceof Error ? err.message : String(err);
     phase.value = "error";
+    setJobStatus("error");
   }
 }
 </script>

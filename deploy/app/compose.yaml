@@ -1,0 +1,81 @@
+name: lab5-app
+
+# ============================================================================
+# Локальный стек приложения (лабораторная 5): api + worker + frontend.
+#
+# БД и очередь остаются облачными (Supabase), поэтому DATABASE_URL берётся из
+# корневого .env — Makefile передаёт его через `--env-file .env`.
+#
+# GlitchTip и Mailpit живут в deploy/observability/compose.yaml и доступны
+# контейнерам по host.docker.internal (см. GLITCHTIP_HOST_ALIAS ниже).
+#
+#   make deploy     собрать образы и поднять стек
+#   make app-down   погасить стек
+#   make incident   остановить worker (docker compose stop worker)
+# ============================================================================
+
+x-app-env: &app-env
+  DATABASE_URL: ${DATABASE_URL:?задайте DATABASE_URL в .env (Supabase)}
+  QUEUE_NAME: ${QUEUE_NAME:-scrape_jobs}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-local}
+  SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+  SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-1.0}
+  SENTRY_SEND_DEFAULT_PII: "false"
+  # Внутри контейнера localhost — это сам контейнер. GlitchTip показывает DSN и
+  # heartbeat-URL с хостом localhost:8080, поэтому подменяем хост, чтобы значения
+  # можно было вставлять прямо из UI GlitchTip.
+  GLITCHTIP_HOST_ALIAS: ${GLITCHTIP_HOST_ALIAS:-host.docker.internal:8080}
+
+services:
+  api:
+    build:
+      # Контекст — корень репозитория (нужен service/requirements.txt и код).
+      context: ../..
+      dockerfile: service/Dockerfile.api
+    container_name: lab5-api
+    environment:
+      <<: *app-env
+      # API «будит» воркер по событию — внутри compose-сети по имени сервиса.
+      WORKER_URL: http://worker:8100
+      POKE_TIMEOUT: "10"
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:4173,http://localhost:5173}
+      ENABLE_DEBUG_ENDPOINTS: ${ENABLE_DEBUG_ENDPOINTS:-true}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    extra_hosts:
+      # Нужно на Linux; на Docker Desktop host.docker.internal уже есть.
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  worker:
+    build:
+      # Образ воркера с Chromium (Playwright) — см. service/Dockerfile.
+      context: ../..
+      dockerfile: service/Dockerfile
+    container_name: lab5-worker
+    environment:
+      <<: *app-env
+      PORT: "8100"
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-3}
+      VISIBILITY_TIMEOUT: ${VISIBILITY_TIMEOUT:-60}
+      TICK_BATCH: ${TICK_BATCH:-5}
+      # Локальный режим: воркер сам опрашивает очередь (в compose его никто не будит).
+      WORKER_TICK_INTERVAL: ${WORKER_TICK_INTERVAL:-5}
+      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+      HEARTBEAT_INTERVAL_SECONDS: ${HEARTBEAT_INTERVAL_SECONDS:-60}
+    ports:
+      - "${WORKER_PORT:-8100}:8100"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  frontend:
+    image: nginx:1.27-alpine
+    container_name: lab5-frontend
+    volumes:
+      # Отдаём собранную статику: `make deploy` сначала делает npm run build.
+      - ../../frontend/dist:/usr/share/nginx/html:ro
+    ports:
+      - "${FRONTEND_PORT:-4173}:80"
+    restart: unless-stopped

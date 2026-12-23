@@ -42,6 +42,9 @@ class FakeQueue:
     def parse_message(self, row):
         return row["message"]
 
+    def trace_from_message(self, payload):
+        return payload.get("trace", {})
+
     def delete(self, msg_id):
         self.deleted.append(msg_id)
 

@@ -61,5 +61,46 @@ class Settings:
         # Если задача висит в queued/running дольше — при GET статуса API снова будит воркер.
         self.stale_running_seconds = int(os.environ.get("STALE_RUNNING_SECONDS", "45"))
 
+        # --- Наблюдаемость (лабораторная 5) ---
+        # DSN GlitchTip/Sentry. Пустая строка => события просто не отправляются.
+        self.sentry_dsn = os.environ.get("SENTRY_DSN", "")
+        # Окружение каждого события: local | staging | production.
+        self.sentry_environment = os.environ.get("SENTRY_ENVIRONMENT", "local")
+        # release/commit. На Render RENDER_GIT_COMMIT задаётся автоматически.
+        self.sentry_release = os.environ.get("SENTRY_RELEASE", "") or os.environ.get(
+            "RENDER_GIT_COMMIT", ""
+        )
+        # Sampling трейсов: 1.0 на стенде (нужна полная цепочка задачи),
+        # ~0.1 в прод-профиле (performance-события дороги по объёму).
+        self.sentry_traces_sample_rate = float(
+            os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "1.0")
+        )
+        # Отправлять ли персональные данные (headers/cookies/body). Никогда.
+        self.sentry_send_default_pii = (
+            os.environ.get("SENTRY_SEND_DEFAULT_PII", "false").lower() == "true"
+        )
+        # Учебные эндпоинты для демонстрации ошибок (/debug/*). По умолчанию выключены.
+        self.enable_debug_endpoints = (
+            os.environ.get("ENABLE_DEBUG_ENDPOINTS", "false").lower() == "true"
+        )
+        # Алиас хоста для контейнеров. GlitchTip показывает DSN и heartbeat-URL с
+        # хостом из GLITCHTIP_DOMAIN (по умолчанию localhost:8080), а внутри
+        # контейнера localhost — это сам контейнер. Если задано (например,
+        # host.docker.internal:8080), у localhost-адресов подменяется только хост.
+        self.glitchtip_host_alias = os.environ.get("GLITCHTIP_HOST_ALIAS", "")
+
+        # --- Worker: локальный цикл разбора очереди (лабораторная 5) ---
+        # Если > 0, worker сам опрашивает очередь каждые N секунд: в локальном
+        # docker compose нет внешнего триггера, который бы его «будил».
+        self.tick_loop_seconds = float(os.environ.get("WORKER_TICK_INTERVAL", "0"))
+
+        # --- Worker: heartbeat-uptime-монитор (лабораторная 5) ---
+        # URL heartbeat-монитора worker'а в GlitchTip (пусто => heartbeat выключен).
+        self.heartbeat_url = os.environ.get("HEARTBEAT_URL", "")
+        # Как часто отправлять heartbeat, секунды.
+        self.heartbeat_interval_seconds = float(
+            os.environ.get("HEARTBEAT_INTERVAL_SECONDS", "60")
+        )
+
 
 settings = Settings()

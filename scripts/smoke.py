@@ -26,7 +26,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Smoke test for the async scrape service")
     env = os.environ.get
     parser.add_argument("--api-url", default=env("API_URL", "http://localhost:8000"))
-    parser.add_argument("--url", default=env("SMOKE_URL", "https://quotes.toscrape.com/"))
+    parser.add_argument("--url", default=env("SMOKE_URL", "https://quotes.toscrape.com/scroll"))
     parser.add_argument("--timeout", type=float, default=float(env("SMOKE_TIMEOUT", "600")))
     parser.add_argument("--interval", type=float, default=float(env("SMOKE_INTERVAL", "3")))
     parser.add_argument(

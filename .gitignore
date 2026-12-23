@@ -11,6 +11,11 @@ frontend/dist/
 .pytest_cache/
 .ruff_cache/
 
+# Лабораторная 5: секреты и состояние observability-стека.
+.env.observability
+deploy/observability/.env.observability
+.observability/
+
 # Артефакты лабораторной 3: ключи, inventory, логи, установленные коллекции.
 .lab/
 infra/ansible/inventories/lab/

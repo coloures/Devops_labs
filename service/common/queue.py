@@ -25,6 +25,10 @@ log = logging.getLogger("service.queue")
 
 _SAFE_NAME = re.compile(r"^[a-z0-9_]+$")
 
+# Поле сообщения, в котором едет контекст трассировки Sentry. Он нужен, чтобы
+# worker продолжил трейс, начатый во frontend/api, а не начал новый.
+TRACE_FIELD = "trace"
+
 
 def _queue() -> str:
     name = settings.queue_name
@@ -54,13 +58,20 @@ def ensure_queue() -> None:
     log.info("pgmq queue %s is ready", name)
 
 
-def enqueue(payload: dict[str, Any]) -> int | None:
-    """Положить JSON-задачу в очередь, вернуть msg_id."""
+def enqueue(payload: dict[str, Any], trace: dict[str, str] | None = None) -> int | None:
+    """Положить JSON-задачу в очередь, вернуть msg_id.
+
+    ``trace`` — заголовки Sentry (``sentry-trace``/``baggage``). Они кладутся
+    внутрь сообщения, чтобы worker продолжил тот же трейс (лабораторная 5).
+    """
     name = _queue()
+    message = dict(payload)
+    if trace:
+        message[TRACE_FIELD] = {str(key): str(value) for key, value in trace.items()}
     with connection() as conn:
         row = conn.execute(
             "select pgmq.send(%s, %s::jsonb) as msg_id",
-            (name, json.dumps(payload)),
+            (name, json.dumps(message)),
         ).fetchone()
     return int(row["msg_id"]) if row and row.get("msg_id") is not None else None
 
@@ -116,3 +127,26 @@ def parse_message(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(message, dict):
         return message
     raise psycopg.DataError(f"Не удалось разобрать сообщение очереди: {message!r}")
+
+
+def trace_from_message(payload: dict[str, Any]) -> dict[str, str]:
+    """Достать заголовки трассировки из payload (пусто, если их там нет)."""
+    trace = payload.get(TRACE_FIELD)
+    if isinstance(trace, dict):
+        return {str(key): str(value) for key, value in trace.items()}
+    return {}
+
+
+def dead_letter_count(job_id: str) -> int:
+    """Сколько сообщений этой задачи лежит в архиве pgmq (DLQ).
+
+    Используется ``make verify-recovery``: после успешного восстановления в DLQ
+    по задаче не должно быть ни одного сообщения.
+    """
+    name = _queue()
+    with connection() as conn:
+        row = conn.execute(
+            f"select count(*) as n from pgmq.a_{name} where message->>'job_id' = %s",
+            (str(job_id),),
+        ).fetchone()
+    return int(row["n"]) if row and row.get("n") is not None else 0
