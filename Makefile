@@ -30,7 +30,7 @@ FE_STAMP     := frontend/node_modules/.installed
 # ---------- Порты для make dev ----------
 API_PORT      ?= 8000
 WORKER_PORT   ?= 8100
-FRONTEND_PORT ?= 5173
+FRONTEND_PORT ?= 4173
 
 # ---------- Значения по умолчанию (переопределяются аргументами/окружением) ----------
 API_URL           ?= http://localhost:$(API_PORT)
