@@ -13,7 +13,7 @@ type Phase = "idle" | "submitting" | "polling" | "done" | "failed" | "error";
 
 const POLL_INTERVAL = Number(import.meta.env.VITE_POLL_INTERVAL_MS ?? 3000);
 const POLL_TIMEOUT = Number(import.meta.env.VITE_POLL_TIMEOUT_MS ?? 600_000);
-const DEFAULT_URL = "https://quotes.toscrape.com/";
+const DEFAULT_URL = "https://quotes.toscrape.com/scroll";
 
 const url = ref(DEFAULT_URL);
 const phase = ref<Phase>("idle");

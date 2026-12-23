@@ -551,7 +551,7 @@ def cmd_incident(args: argparse.Namespace) -> int:
     print("worker остановлен (docker compose stop worker)")
 
     started = datetime.now(UTC)
-    job = create_job(base, env("SMOKE_URL", "https://quotes.toscrape.com/"))
+    job = create_job(base, env("SMOKE_URL", "https://quotes.toscrape.com/scroll"))
     job_id = job["job_id"]
     save_state(INCIDENT_FILE, {"job_id": job_id, "started_at": started.isoformat()})
     print(f"job_id={job_id} поставлен в очередь — worker его не забирает")

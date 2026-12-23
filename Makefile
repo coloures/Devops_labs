@@ -36,7 +36,7 @@ FRONTEND_PORT ?= 5173
 API_URL           ?= http://localhost:$(API_PORT)
 WORKER_URL        ?= http://localhost:$(WORKER_PORT)
 FRONTEND_ORIGINS  ?= http://localhost:$(FRONTEND_PORT),http://127.0.0.1:$(FRONTEND_PORT)
-SMOKE_URL         ?= https://quotes.toscrape.com/
+SMOKE_URL         ?= https://quotes.toscrape.com/scroll
 SMOKE_TIMEOUT     ?= 600
 
 # release для GlitchTip: commit SHA текущего checkout (в контейнерах .git нет,
